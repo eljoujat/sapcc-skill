@@ -67,7 +67,7 @@ cp ~/.pi/agent/skills/sapcc-skill/.env.example .env
 HAC_URL=https://backoffice.your-instance.commerce.ondemand.com
 HAC_USERNAME=admin
 HAC_PASSWORD=كلمة_المرور_الآمنة
-HAC_IGNORE_SSL=false      # اضبطها true للشهادات الذاتية / بيئة التطوير
+HAC_IGNORE_SSL=false      # للتطوير المحلي فقط؛ مرفوضة على *.commerce.ondemand.com
 HAC_TIMEOUT=30000         # بالميلي ثانية؛ زِد القيمة للنسخ البطيئة
 ```
 
@@ -259,7 +259,7 @@ sapcc-skill/
 | `Missing required environment variables` | أكمل `.env` بقيم HAC_URL و HAC_USERNAME و HAC_PASSWORD |
 | `Authentification échouée` | تحقق من بيانات الاعتماد؛ جرّب `--health-check`؛ تأكد من HAC URL |
 | `HTTP 403` | مستخدم HAC لا يمتلك صلاحيات السكريبتات/وحدة التحكم |
-| `ECONNREFUSED` / `ETIMEDOUT` | تحقق من الشبكة؛ جرّب `HAC_IGNORE_SSL=true` للتطوير |
+| `ECONNREFUSED` / `ETIMEDOUT` | تحقق من الشبكة / VPN (لا تعطّل التحقق من TLS) |
 | خطأ صياغة FlexSearch | تحقق من أسماء الأنواع والخصائص في [flexsearch-guide.md](references/flexsearch-guide.md) |
 | `MissingMethodException` في Groovy | تحقق من اسم الـ bean في [groovy-patterns.md](references/groovy-patterns.md) |
 | `sapcc-hac-client not found` | شغّل `npm install` في مجلد المهارة |

@@ -1,12 +1,13 @@
 {
   "name": "sapcc-skill",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "description": "Pi agent skill for SAP Commerce Cloud – execute Groovy scripts and FlexibleSearch queries via HAC, and manage Cloud Portal operations (environments, builds, deployments, backups, scaling, certificates...)",
   "main": "scripts/execute.js",
   "scripts": {
     "setup": "node scripts/setup.js",
-    "test": "node scripts/execute.js --health-check",
-    "test:portal": "node scripts/portal.js --health-check"
+    "test": "node --test test/*.test.js",
+    "health": "node scripts/execute.js --health-check",
+    "health:portal": "node scripts/portal.js --health-check"
   },
   "keywords": [
     "sapcommerce",

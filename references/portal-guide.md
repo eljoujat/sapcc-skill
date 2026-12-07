@@ -208,6 +208,18 @@ node scripts/portal.js roles assign --username jdoe --email jdoe@example.com --r
 
 ---
 
+## Safety enforcement (built into `portal.js`)
+
+| Risk | Commands | Requirements |
+|---|---|---|
+| read | `list`, `get`, `progress`, `modes`, `options`, `roles list*` | none |
+| write | `builds create`, `deployments create`, `deployments decision` (not REJECT), `endpoints create`, `backups create`, `scaling update`, `certificates create`, `activities create`, `properties set` | `SAPCC_ALLOW_WRITE=true` (user's shell); on a production environment also `--allow-prod` (except `backups create`) |
+| destructive | every `delete`, `backups restore`, `activities cancel`, `deployments decision --decision REJECT`, `deployments create --db-mode INITIALIZE`, `roles assign/unassign` | all of the above **plus** `--confirm <target>` (code shown in the error / `--dry-run`) |
+
+Use `--dry-run` to see the risk, targets and missing approvals without credentials. For `deployments decision` the environment is resolved from the deployment at runtime; if it cannot be determined it is treated as production.
+
+Exit codes: `0` ok · `1` API/runtime error · `2` usage error (unknown flag, bad enum/number, missing arg) · `3` blocked by safety policy.
+
 ## Notes for the agent
 
 - Always confirm **destructive** actions before running them: `backups delete`, `certificates delete`,

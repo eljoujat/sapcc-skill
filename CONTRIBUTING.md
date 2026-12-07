@@ -95,7 +95,8 @@ orchestration…) are especially welcome.
 | Script | Description |
 |---|---|
 | `npm run setup` | Check dependencies and `.env` |
-| `npm test` | Run health check against SAP CC |
+| `npm test` | Offline unit + CLI tests (`node:test`, no SAP instance needed) |
+| `npm run health` / `npm run health:portal` | Authentication health check against a real instance |
 | `node scripts/execute.js --type flexsearch --query "..."` | Test a FlexibleSearch query |
 | `node scripts/execute.js --type groovy --script "..."` | Test a Groovy script |
 

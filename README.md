@@ -67,7 +67,7 @@ Fill in your values:
 HAC_URL=https://backoffice.your-instance.commerce.ondemand.com
 HAC_USERNAME=admin
 HAC_PASSWORD=your_secure_password
-HAC_IGNORE_SSL=false      # set true for self-signed / dev certificates
+HAC_IGNORE_SSL=false      # local dev only; refused on *.commerce.ondemand.com
 HAC_TIMEOUT=30000         # ms; increase for slow instances
 
 # Cloud Portal API (optional, only needed for scripts/portal.js)
@@ -314,7 +314,7 @@ The script resolves credentials in this order (first match wins):
 | `Authentification échouée` (HAC) | Check credentials; try `--health-check`; verify HAC URL |
 | `OAuth2 token request failed` (Portal) | Check `PORTAL_TOKEN_ENDPOINT` / client id & secret / resource URN |
 | `HTTP 403` | The HAC user lacks scripting/console permissions, or the Portal client lacks subscription rights |
-| `ECONNREFUSED` / `ETIMEDOUT` | Check network; try `HAC_IGNORE_SSL=true` for dev (HAC only) |
+| `ECONNREFUSED` / `ETIMEDOUT` | Check network / VPN / IP allowlist (do not disable TLS verification) |
 | FlexSearch syntax error | Check type names and attribute aliases in [flexsearch-guide.md](references/flexsearch-guide.md) |
 | Groovy `MissingMethodException` | Verify bean name in [groovy-patterns.md](references/groovy-patterns.md) |
 | `sapcc-hac-client not found` | Run `npm install` in the skill directory |

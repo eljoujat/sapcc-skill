@@ -77,6 +77,8 @@ allVersions.each { cv ->
 
 ## Write Operations (use --commit)
 
+> Writes need `SAPCC_ALLOW_WRITE=true` exported by the user. The skill scans the script and requires write mode for `save/remove`, ImpEx, cronjobs, processes, Solr, email, outbound HTTP and file I/O **even without `--commit`** — `commit=false` only rolls back the DB transaction, not these side effects. `System.exit`, `Runtime/ProcessBuilder`, `String.execute()`, `GroovyShell/Eval` and `Class.forName` are always refused. Pass multi-line scripts with `--file -` and a quoted heredoc.
+
 ### Update a product attribute
 
 ```groovy
