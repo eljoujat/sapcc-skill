@@ -2,225 +2,150 @@
 'use strict';
 
 /**
- * sapcc-hac-skill – execute.js
+ * sapcc-skill – execute.js
  *
- * CLI entry point for the SAP Commerce Cloud HAC skill.
- * Delegates to sapcc-hac-client for Groovy or FlexibleSearch execution.
+ * HAC entry point: Groovy scripts and FlexibleSearch queries via sapcc-hac-client.
+ * READ-ONLY BY DEFAULT: writes need SAPCC_ALLOW_WRITE=true exported by the user's shell.
  *
  * Usage:
  *   node execute.js --type flexsearch --query "SELECT {pk} FROM {Product}"
- *   node execute.js --type groovy --script "return spring.getBean('productService').toString()"
- *   node execute.js --type groovy --file /path/to/script.groovy [--commit]
+ *   node execute.js --type groovy --file script.groovy [--commit]
+ *   cat script.groovy | node execute.js --type groovy --file -
  *   node execute.js --health-check
  *
- * Options:
- *   --type           groovy | flexsearch  (required unless --health-check)
- *   --query          FlexibleSearch query string
- *   --script         Inline Groovy script
- *   --file           Path to a .groovy file
- *   --commit         Commit DB transaction (Groovy only, default: false)
- *   --max-count N    Max rows for FlexSearch (default: 200)
- *   --locale LOCALE  Locale for FlexSearch (default: en)
- *   --user USER      SAP CC user context for FlexSearch (default: admin)
- *   --json           Force raw JSON output
- *   --env-file PATH  Explicit path to .env file
- *   --health-check   Authenticate and print connection info
+ * Exit codes: 0 ok · 1 error (incl. script failure) · 2 usage error · 3 blocked by safety policy
  */
 
-const path  = require('path');
-const fs    = require('fs');
+const path = require('path');
+const fs = require('fs');
+const { parseArgs, GLOBAL_FLAGS } = require('./lib/args');
+const { UsageError, PolicyError } = require('./lib/errors');
+const { scanGroovy } = require('./lib/groovy-scan');
+const policyLib = require('./lib/policy');
+const { print, fail } = require('./lib/cli');
 
-// ─── Auto-install dependencies on first use ────────────────────────────────
-// Runs npm install once (stamp file prevents repeat installs).
-// The agent never needs to call npm install manually.
+const SPEC = {
+  ...GLOBAL_FLAGS,
+  type: { type: 'enum', values: ['groovy', 'flexsearch'] },
+  query: { type: 'string' },
+  script: { type: 'string' },
+  file: { type: 'string' },
+  commit: { type: 'boolean' },
+  'max-count': { type: 'int', min: 1, max: 10000 },
+  locale: { type: 'string', pattern: /^[A-Za-z]{2,3}([_-][A-Za-z]{2,4})?$/, patternHint: 'e.g. en, fr, en_US' },
+  user: { type: 'string' },
+  'script-type': { type: 'enum', values: ['groovy', 'beanshell'] },
+};
 
-(function ensureDeps() {
-  const skillDir  = path.join(__dirname, '..');
-  const nmDir     = path.join(skillDir, 'node_modules');
-  const stampFile = path.join(skillDir, 'node_modules', '.sapcc-hac-installed');
+const USAGE = `Usage:
+  node execute.js --type flexsearch --query "<FlexibleSearch>" [--max-count N] [--locale L] [--user U]
+  node execute.js --type groovy (--file <path|-> | --script "<code>") [--commit]
+  node execute.js --health-check
 
-  // Already installed? Skip immediately.
-  if (fs.existsSync(stampFile)) return;
-  // node_modules exists but no stamp (manual install) – write stamp and skip.
-  if (fs.existsSync(path.join(nmDir, 'sapcc-hac-client'))) {
-    try { fs.writeFileSync(stampFile, new Date().toISOString()); } catch (_) {}
-    return;
+Flags: --dry-run  --allow-prod  --env-file <path>  --script-type <groovy|beanshell>  --help
+Read-only by default. --commit / side effects need SAPCC_ALLOW_WRITE=true (exported by the user).`;
+
+function readGroovySource(flags) {
+  if (flags.script !== undefined && flags.file !== undefined) throw new UsageError('Use either --script or --file, not both');
+  if (flags.script !== undefined) return flags.script;
+  if (flags.file === '-') return fs.readFileSync(0, 'utf8');
+  if (flags.file !== undefined) {
+    const resolved = path.resolve(flags.file);
+    if (!fs.existsSync(resolved)) throw new UsageError(`Groovy file not found: ${resolved}`);
+    return fs.readFileSync(resolved, 'utf8');
   }
+  throw new UsageError('Missing --script or --file for groovy');
+}
 
-  process.stderr.write('[sapcc-hac-skill] First run – installing dependencies...\n');
-  try {
-    const { execSync } = require('child_process');
-    execSync('npm install --prefer-offline --no-audit --no-fund --loglevel=error', {
-      cwd: skillDir,
-      stdio: ['ignore', 'ignore', 'pipe'],
-      timeout: 90_000,
-    });
-    try { fs.writeFileSync(stampFile, new Date().toISOString()); } catch (_) {}
-    process.stderr.write('[sapcc-hac-skill] Dependencies installed.\n');
-  } catch (e) {
-    process.stderr.write(`[sapcc-hac-skill] npm install failed: ${e.message}\n`);
+function checkInputs(flags) {
+  if (!flags.type) throw new UsageError('Missing --type', 'Use --type groovy | --type flexsearch');
+  if (flags.type === 'flexsearch') {
+    if (!flags.query) throw new UsageError('Missing --query for flexsearch');
+    for (const f of ['commit', 'script', 'file', 'script-type']) {
+      if (flags[f] !== undefined) throw new UsageError(`--${f} is only valid with --type groovy`);
+    }
+  } else {
+    for (const f of ['query', 'max-count', 'locale', 'user']) {
+      if (flags[f] !== undefined) throw new UsageError(`--${f} is only valid with --type flexsearch`);
+    }
   }
-}());
-
-// ─── Argument parsing (no extra deps) ──────────────────────────────────────
-
-const args = process.argv.slice(2);
-
-function getArg(flag, defaultValue = null) {
-  const idx = args.indexOf(flag);
-  if (idx === -1) return defaultValue;
-  return args[idx + 1] || defaultValue;
 }
-
-function hasFlag(flag) {
-  return args.includes(flag);
-}
-
-const type        = getArg('--type');
-const queryArg    = getArg('--query');
-const scriptArg   = getArg('--script');
-const fileArg     = getArg('--file');
-const commit      = hasFlag('--commit');
-const maxCount    = parseInt(getArg('--max-count', '200'), 10);
-const locale      = getArg('--locale', 'en');
-const user        = getArg('--user', 'admin');
-const jsonOutput  = hasFlag('--json');
-const envFilePath = getArg('--env-file');
-const healthCheck = hasFlag('--health-check');
-const scriptType  = getArg('--script-type', 'groovy'); // groovy | beanshell
-
-// ─── Load sapcc-hac-client (local or global) ───────────────────────────────
-
-let createClient;
-try {
-  const clientPath = require.resolve('sapcc-hac-client', {
-    paths: [__dirname, path.join(__dirname, '..'), process.cwd()],
-  });
-  ({ createClient } = require(clientPath));
-} catch (e) {
-  // Should never happen after ensureDeps() – surface a clear message just in case.
-  console.log(JSON.stringify({
-    success: false,
-    error: 'sapcc-hac-client not found after auto-install attempt.',
-    hint: `Run manually: cd ${path.join(__dirname, '..')} && npm install`,
-  }, null, 2));
-  process.exit(1);
-}
-
-// ─── Output helpers ────────────────────────────────────────────────────────
-
-function output(data) {
-  console.log(JSON.stringify(data, null, 2));
-}
-
-function outputError(msg, detail = null) {
-  output({ success: false, error: msg, ...(detail ? { detail } : {}) });
-  process.exit(1);
-}
-
-// ─── Main ──────────────────────────────────────────────────────────────────
 
 async function main() {
-  // Resolve .env: explicit arg → cwd/.env → skill/../.env → env vars
-  const envPaths = [
-    envFilePath,
-    path.join(process.cwd(), '.env'),
-    path.join(__dirname, '..', '.env'),
-    path.join(__dirname, '.env'),
-  ].filter(Boolean);
+  // Snapshot the policy BEFORE any .env is loaded: a .env can never relax it.
+  const policy = policyLib.readPolicy(process.env);
+  const { positionals, flags } = parseArgs(process.argv.slice(2), SPEC);
+  if (positionals.length) throw new UsageError(`Unexpected argument "${positionals[0]}"`, 'All inputs are passed as --flags. Try --help.');
+  if (flags.help) { console.log(USAGE); return; }
 
-  let envLoaded = false;
-  const dotenv = require('dotenv');
-  for (const p of envPaths) {
-    if (fs.existsSync(p)) {
-      dotenv.config({ path: p });
-      envLoaded = true;
-      if (process.env.HAC_DEBUG === 'true') {
-        process.stderr.write(`[sapcc-hac-skill] Loaded .env from: ${p}\n`);
-      }
-      break;
+  // ── Phase 1: validation and policy (no install, no network) ──────────────
+  let source = null;
+  let scan = { forbidden: [], sideEffects: [] };
+  let violations = [];
+  if (!flags['health-check']) {
+    checkInputs(flags);
+    if (flags.type === 'groovy') {
+      source = readGroovySource(flags);
+      scan = scanGroovy(source);
+      violations = policyLib.evaluateGroovyGuards(scan, flags, policy);
     }
   }
 
-  // Build client
-  let client;
+  if (flags['dry-run']) {
+    print({ success: true, dryRun: true, type: flags.type || 'health-check', commit: Boolean(flags.commit), scan, violations, wouldBeBlocked: violations.length > 0 });
+    return;
+  }
+  if (violations.length) throw new PolicyError(violations);
+
+  // ── Phase 2: dependencies, credentials, endpoint policy ──────────────────
+  const { ensureDeps, loadEnv } = require('./lib/deps');
+  ensureDeps({ pkg: 'sapcc-hac-client', stampName: '.sapcc-hac-installed', tag: 'sapcc-skill' });
+  const envLoaded = loadEnv({ envFilePath: flags['env-file'], debugVar: 'HAC_DEBUG', tag: 'sapcc-skill' });
+
+  if (process.env.HAC_URL) {
+    const url = policyLib.assertAllowedUrl(process.env.HAC_URL, { label: 'HAC_URL', suffixes: ['commerce.ondemand.com'], allowLoopback: true, policy });
+    policyLib.assertTlsPolicy(process.env, url.hostname);
+    const isWrite = Boolean(flags.commit) || scan.sideEffects.length > 0;
+    const hostViolations = policyLib.evaluateHacHostGuards(url.hostname, isWrite, flags, policy);
+    if (hostViolations.length) throw new PolicyError(hostViolations);
+  }
+  if (String(process.env.HAC_IGNORE_SSL).toLowerCase() === 'true') {
+    process.stderr.write('[sapcc-skill] WARNING: TLS certificate verification is disabled (HAC_IGNORE_SSL=true).\n');
+  }
+
+  let createClient;
   try {
-    client = createClient();
+    ({ createClient } = require(require.resolve('sapcc-hac-client', { paths: [__dirname, path.join(__dirname, '..'), process.cwd()] })));
+  } catch (_) {
+    const e = new Error('sapcc-hac-client not found after auto-install attempt.');
+    e.detail = `Run manually: cd ${path.join(__dirname, '..')} && npm install`;
+    throw e;
+  }
+
+  let client;
+  try { client = createClient(); } catch (e) {
+    e.detail = 'Set HAC_URL, HAC_USERNAME and HAC_PASSWORD in your .env file.';
+    throw e;
+  }
+
+  // ── Phase 3: execution ───────────────────────────────────────────────────
+  if (flags['health-check']) {
+    try { await client.authenticate(); } catch (e) { throw new Error(`Health check failed: ${e.message}`); }
+    print({ success: true, message: 'Authentication successful', hacUrl: process.env.HAC_URL, username: process.env.HAC_USERNAME, envLoaded });
+    return;
+  }
+
+  let result;
+  try {
+    result = flags.type === 'flexsearch'
+      ? await client.executeFlexSearch(flags.query, { maxCount: flags['max-count'] || 200, user: flags.user || 'admin', locale: flags.locale || 'en' })
+      : await client.executeGroovy(source, { commit: Boolean(flags.commit), scriptType: flags['script-type'] || 'groovy' });
   } catch (e) {
-    outputError(e.message, 'Set HAC_URL, HAC_USERNAME and HAC_PASSWORD in your .env file.');
+    throw new Error(`${flags.type === 'flexsearch' ? 'FlexSearch' : 'Groovy'} execution error: ${e.message}`);
   }
 
-  // ── Health check ──────────────────────────────────────────────────────────
-  if (healthCheck) {
-    try {
-      await client.authenticate();
-      output({
-        success: true,
-        message: 'Authentication successful',
-        hacUrl: process.env.HAC_URL,
-        username: process.env.HAC_USERNAME,
-        envLoaded,
-      });
-    } catch (e) {
-      outputError(`Health check failed: ${e.message}`);
-    }
-    return;
-  }
-
-  // ── Validate inputs ───────────────────────────────────────────────────────
-  if (!type) {
-    outputError('Missing --type argument. Use: --type groovy | --type flexsearch');
-  }
-
-  if (type !== 'groovy' && type !== 'flexsearch') {
-    outputError(`Invalid --type "${type}". Must be "groovy" or "flexsearch".`);
-  }
-
-  // ── FlexibleSearch ────────────────────────────────────────────────────────
-  if (type === 'flexsearch') {
-    if (!queryArg) {
-      outputError('Missing --query argument for flexsearch.');
-    }
-
-    let result;
-    try {
-      result = await client.executeFlexSearch(queryArg, { maxCount, user, locale });
-    } catch (e) {
-      outputError(`FlexSearch execution error: ${e.message}`);
-    }
-
-    output(result);
-    return;
-  }
-
-  // ── Groovy ─────────────────────────────────────────────────────────────────
-  if (type === 'groovy') {
-    let script = scriptArg;
-
-    if (!script && fileArg) {
-      const resolved = path.resolve(fileArg);
-      if (!fs.existsSync(resolved)) {
-        outputError(`Groovy file not found: ${resolved}`);
-      }
-      script = fs.readFileSync(resolved, 'utf-8');
-    }
-
-    if (!script) {
-      outputError('Missing --script or --file argument for groovy.');
-    }
-
-    let result;
-    try {
-      result = await client.executeGroovy(script, { commit, scriptType });
-    } catch (e) {
-      outputError(`Groovy execution error: ${e.message}`);
-    }
-
-    output(result);
-    return;
-  }
+  print(result);
+  if (result && result.success === false) process.exitCode = 1;
 }
 
-main().catch((err) => {
-  outputError(`Unexpected error: ${err.message}`, err.stack);
-});
+main().catch(fail);

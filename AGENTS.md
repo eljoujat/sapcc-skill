@@ -28,11 +28,12 @@ The skill is designed to keep growing with additional SAP CC capabilities over t
 ```
 sapcc-skill/
 ├── SKILL.md                          # Agent Skills manifest — name, description, metadata
-├── package.json                      # npm package (name: sapcc-skill, v2.1.0)
+├── package.json                      # npm package (name: sapcc-skill, v2.2.0)
 ├── .env.example                      # Credentials template (HAC_* and PORTAL_*)
 ├── .gitignore                        # Excludes .env, node_modules, *.stamp
 │
 ├── scripts/
+│   ├── lib/                          # policy, args, groovy-scan, portal-commands (pure, unit-tested)
 │   ├── execute.js                    # ★ HAC ENTRY POINT — Groovy / FlexSearch CLI runner
 │   ├── portal.js                     # ★ CLOUD PORTAL ENTRY POINT — builds/deployments/envs/... CLI runner
 │   └── setup.js                      # Setup health checker (deps + .env validation, both HAC & Portal)
@@ -202,12 +203,27 @@ The **Agent Skills manifest**. Loaded by any compatible agent at skill discovery
 Critical fields:
 - `name: sapcc-skill` — the skill identifier (must match directory name for Pi)
 - `description:` — used by the agent to decide when to activate this skill
-- `metadata.version` — currently `2.1.0`
+- `metadata.version` — currently `2.2.0`
 - `metadata.homepage` — `https://github.com/eljoujat/sapcc-skill`
 
 **When updating the skill's behavior, update the `description` in `SKILL.md` too** — agents use it for routing.
 
 ---
+
+## Safety Policy (enforced in code, `scripts/lib/`)
+
+Read-only by default. Do not weaken these when modifying the code — tests in `test/` cover them.
+
+| Module | Responsibility |
+|---|---|
+| `lib/policy.js` | Policy snapshot from `process.env` (**before** `.env` loading — `.env` must never relax it), write/prod/confirm guards, URL + TLS allowlist |
+| `lib/groovy-scan.js` | Static Groovy scan: `forbidden` (always refused) / `sideEffects` (need write mode) |
+| `lib/portal-commands.js` | Declarative Portal command table: syntax, validation, `risk` (read/write/destructive), confirm target, environments |
+| `lib/args.js` | Strict argv parser (unknown flag / missing value / bad enum or number = `UsageError`) |
+
+Policy variables (set by the **user** in the shell, never in `.env`): `SAPCC_ALLOW_WRITE`, `SAPCC_PROD_ENVIRONMENTS`, `SAPCC_PROD_HOSTS`, `SAPCC_ALLOW_CUSTOM_HOSTS`.
+Exit codes: `0` ok · `1` error / failed script · `2` usage · `3` policy block. Validation, policy and `--dry-run` run **before** `npm install` and before any network access.
+Adding a Portal command = add an entry in `COMMANDS` with an honest `risk`; run `npm test` (offline, no SAP instance needed).
 
 ## Environment Variables
 
@@ -218,7 +234,7 @@ Critical fields:
 | `HAC_URL` | ✅ | Base URL of the HAC, e.g. `https://backoffice.xxx.commerce.ondemand.com` — no trailing slash |
 | `HAC_USERNAME` | ✅ | HAC admin username |
 | `HAC_PASSWORD` | ✅ | HAC admin password |
-| `HAC_IGNORE_SSL` | optional | `true` to skip SSL verification (dev/self-signed only) |
+| `HAC_IGNORE_SSL` | optional | `true` to skip SSL verification — loopback/dev only, refused on `*.commerce.ondemand.com` |
 | `HAC_TIMEOUT` | optional | Request timeout in ms (default: `30000`) |
 | `HAC_DEBUG` | optional | `true` to log which `.env` file was loaded (to stderr) |
 
@@ -384,7 +400,7 @@ node <skill-dir>/scripts/portal.js --health-check
 | Goal | File(s) to change |
 |---|---|
 | Add a new CLI flag (HAC) | `scripts/execute.js` — `getArg()`/`hasFlag()` + pass to client |
-| Add a new resource/action (Cloud Portal) | `scripts/portal.js` — extend the `dispatch()` switch + `references/portal-guide.md` |
+| Add a new resource/action (Cloud Portal) | `scripts/lib/portal-commands.js` — add a `COMMANDS` entry (set `risk`!) + `references/portal-guide.md` + tests |
 | Change routing logic (FlexSearch vs Groovy vs Portal) | `references/decision-guide.md` + `references/portal-guide.md` + `SKILL.md` description |
 | Add FlexSearch examples | `references/flexsearch-guide.md` |
 | Add Groovy patterns / Spring beans | `references/groovy-patterns.md` |
@@ -396,7 +412,7 @@ node <skill-dir>/scripts/portal.js --health-check
 ### What NOT to do
 
 - ❌ Do not add a build step or TypeScript — keep it plain Node.js CommonJS
-- ❌ Do not add a test runner requiring a live SAP CC instance in CI — use `--health-check` manually
+- ❌ Do not add a test runner requiring a live SAP CC instance in CI — `npm test` is offline (`node:test`); use `--health-check` manually
 - ❌ Do not call `npm install` from code other than `ensureDeps()` in `execute.js` / `portal.js`
 - ❌ Do not log credentials to stdout/stderr (even partially)
 - ❌ Do not change `HAC_URL` / `HAC_USERNAME` / `HAC_PASSWORD` env var names — they are defined by `sapcc-hac-client`
@@ -430,7 +446,9 @@ feat(portal): add sccp roles assign wrapper command
 | `Authentication failed` (HAC) | Wrong credentials or HAC URL | Verify `HAC_URL` (no trailing slash), check credentials |
 | `OAuth2 token request failed` (Portal) | Wrong client id/secret/endpoint/resource | Verify `PORTAL_TOKEN_ENDPOINT` and OAuth2 credentials with the Cloud Portal admin |
 | `HTTP 403` | HAC user lacks scripting permissions / Portal client lacks subscription rights | Grant HAC scripting console role, or check Portal client permissions |
-| `ECONNREFUSED` / `ETIMEDOUT` | Network issue or wrong URL | Check URL, try `HAC_IGNORE_SSL=true` for dev (HAC only) |
+| `ECONNREFUSED` / `ETIMEDOUT` | Network issue or wrong URL | Check URL / VPN / IP allowlist (never disable TLS verification) |
+| Exit code 3 / `violations` | Blocked by safety policy | Read `violations[].hint`; ask the user (see Safety policy) |
+| Exit code 2 | Usage error (strict parser) | Fix the flag named in the error; `--help` |
 | `sapcc-hac-client not found` | Auto-install failed | Run `npm install` manually in skill dir |
 | `sapcc-portal-cli not found` | Auto-install failed | Run `npm install` manually in skill dir |
 | FlexSearch returns 0 rows | Wrong type name / missing filter | Check `{versionID} IS NULL` for orders; verify catalog filter |
@@ -444,6 +462,7 @@ feat(portal): add sccp roles assign wrapper command
 
 | Version | Notes |
 |---|---|
+| `2.2.0` | Safety guards: read-only by default (`SAPCC_ALLOW_WRITE`), prod/confirm gates, Groovy scan, URL/TLS allowlist, strict CLI parser, exit codes, `--dry-run`, offline tests |
 | `2.1.0` | Added Cloud Portal support via `sapcc-portal-cli` (`scripts/portal.js`, `references/portal-guide.md`) |
 | `2.0.0` | Renamed from `sapcc-hac-skill` to `sapcc-skill` — generic, extensible name |
 | `1.0.0` | Initial release — Groovy + FlexSearch via HAC |

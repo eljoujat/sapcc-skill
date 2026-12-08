@@ -15,6 +15,12 @@ A skill that turns natural-language requests into **Groovy scripts**, **Flexible
 
 Works with **Claude Code, Cursor, GitHub Copilot, Codex, Pi** and any agent compatible with the [Agent Skills](https://agentskills.io) format.
 
+## 🎬 Intro video
+
+Just ask in plain English — the agent picks FlexSearch, Groovy or the Cloud Portal for you, and stays read-only until you say so.
+
+[![sapcc-skill intro video — click to play](assets/intro-poster.png)](assets/intro.mp4)
+
 ---
 
 ## ✨ Highlights
@@ -67,7 +73,7 @@ Fill in your values:
 HAC_URL=https://backoffice.your-instance.commerce.ondemand.com
 HAC_USERNAME=admin
 HAC_PASSWORD=your_secure_password
-HAC_IGNORE_SSL=false      # set true for self-signed / dev certificates
+HAC_IGNORE_SSL=false      # local dev only; refused on *.commerce.ondemand.com
 HAC_TIMEOUT=30000         # ms; increase for slow instances
 
 # Cloud Portal API (optional, only needed for scripts/portal.js)
@@ -314,7 +320,7 @@ The script resolves credentials in this order (first match wins):
 | `Authentification échouée` (HAC) | Check credentials; try `--health-check`; verify HAC URL |
 | `OAuth2 token request failed` (Portal) | Check `PORTAL_TOKEN_ENDPOINT` / client id & secret / resource URN |
 | `HTTP 403` | The HAC user lacks scripting/console permissions, or the Portal client lacks subscription rights |
-| `ECONNREFUSED` / `ETIMEDOUT` | Check network; try `HAC_IGNORE_SSL=true` for dev (HAC only) |
+| `ECONNREFUSED` / `ETIMEDOUT` | Check network / VPN / IP allowlist (do not disable TLS verification) |
 | FlexSearch syntax error | Check type names and attribute aliases in [flexsearch-guide.md](references/flexsearch-guide.md) |
 | Groovy `MissingMethodException` | Verify bean name in [groovy-patterns.md](references/groovy-patterns.md) |
 | `sapcc-hac-client not found` | Run `npm install` in the skill directory |
