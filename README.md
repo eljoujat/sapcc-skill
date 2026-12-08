@@ -15,6 +15,12 @@ A skill that turns natural-language requests into **Groovy scripts**, **Flexible
 
 Works with **Claude Code, Cursor, GitHub Copilot, Codex, Pi** and any agent compatible with the [Agent Skills](https://agentskills.io) format.
 
+## 🎬 Intro video
+
+Just ask in plain English — the agent picks FlexSearch, Groovy or the Cloud Portal for you, and stays read-only until you say so.
+
+[![sapcc-skill intro video — click to play](assets/intro-poster.png)](assets/intro.mp4)
+
 ---
 
 ## ✨ Highlights
