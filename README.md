@@ -19,7 +19,9 @@ Works with **Claude Code, Cursor, GitHub Copilot, Codex, Pi** and any agent comp
 
 Just ask in plain English — the agent picks FlexSearch, Groovy or the Cloud Portal for you, and stays read-only until you say so.
 
-[![sapcc-skill intro video — click to play](assets/intro-poster.png)](assets/intro.mp4)
+![sapcc-skill intro](assets/intro.gif)
+
+[▶ Watch in full quality (MP4)](assets/intro.mp4)
 
 ---
 
